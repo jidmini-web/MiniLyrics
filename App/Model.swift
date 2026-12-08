@@ -8,12 +8,25 @@ import ActivityKit
     @Published var lines: [LyricLine] = []
     @Published var index: Int? = nil
     @Published var position: Double = 0
-    @Published var offset: Double = 0
+    @Published var offset: Double = 0 { didSet { if !loadingOffset { UserDefaults.standard.set(offset, forKey: "offset:" + cacheKey) } } }
+    private var loadingOffset = false
+    @Published var playlists: [MPMediaPlaylist] = []
+    @Published var activePlaylist: MPMediaPlaylist?
+    func loadPlaylists() { playlists = MPMediaQuery.playlists().collections?.compactMap { $0 as? MPMediaPlaylist } ?? [] }
+    func playPlaylist(_ list: MPMediaPlaylist, shuffle: Bool) { guard !list.items.isEmpty else { return }; manual = false; activePlaylist = list; player.setQueue(with: MPMediaItemCollection(items: list.items)); player.shuffleMode = shuffle ? .songs : .off; player.play() }
+    func togglePlayback() { if manual { playing.toggle() } else if playing { player.pause() } else { player.play() } }
+    func previous() { if !manual { player.skipToPreviousItem() } }
+    func next() { if !manual { player.skipToNextItem() } }
+    func stamp(_ i: Int) { guard lines.indices.contains(i) else { return }; lines[i].time = max(0, position + offset) }
+    func saveTiming() { cancelTranslation(); lines.sort { $0.time < $1.time }; save(); if autoTranslate { translate() } }
+    func importPlain(_ text: String) { cancelTranslation(); requestID = UUID(); lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.enumerated().map { LyricLine(time: Double($0.offset) * 3, text: $0.element) }; save() }
+    var savedKeys: [String] { UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("lyrics:") }.sorted() }
+    func deleteSaved(_ key: String) { UserDefaults.standard.removeObject(forKey: key); objectWillChange.send() }
     @Published var status = "Apple Music을 재생하거나 직접 검색하세요."
     @Published var playing = false
     @Published var manual = false
     @Published var autoTranslate = UserDefaults.standard.object(forKey: "autoTranslate") as? Bool ?? true { didSet { UserDefaults.standard.set(autoTranslate, forKey: "autoTranslate") } }
-    @Published var geminiModel = UserDefaults.standard.string(forKey: "geminiModel") ?? "gemini-2.5-flash" { didSet { UserDefaults.standard.set(geminiModel, forKey: "geminiModel") } }
+    @Published var geminiModel = UserDefaults.standard.string(forKey: "geminiModel") ?? "gemini-3.5-flash-lite" { didSet { UserDefaults.standard.set(geminiModel, forKey: "geminiModel") } }
     @Published var apiKey = APIKey.load()
     @Published var translating = false
     @Published var translationStatus = ""
@@ -73,6 +86,7 @@ import ActivityKit
     func search() async {
         cancelTranslation(); let id = UUID(); requestID = id
         let key = cacheKey
+        loadingOffset = true; offset = UserDefaults.standard.double(forKey: "offset:" + key); loadingOffset = false
         if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([LyricLine].self, from: data) { lines = saved; status = "저장된 가사"; if autoTranslate { translate() }; return }
         do {
             let result = try await Lyrics.fetch(title: title, artist: artist)
@@ -93,7 +107,7 @@ import ActivityKit
     func endActivity() async { for a in Activity<LyricsActivity>.activities { await a.end(nil, dismissalPolicy: .immediate) }; activity = nil; lastKey = "" }
     func state() -> LyricsActivity.ContentState {
         let next = index.map { $0 + 1 } ?? 0
-        return .init(line: playing ? (current?.text ?? "…") : "일시정지", reading: playing ? (current?.reading ?? "") : "", translation: playing ? (current?.translation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
+        return .init(line: playing ? (current?.text ?? "…") : "", reading: playing ? (current?.reading ?? "") : "", translation: playing ? (current?.translation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
     }
     func publish() {
         guard let activity else { return }
