@@ -5,7 +5,7 @@ import ActivityKit
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LyricsActivity.self) { context in
             VStack(alignment: .leading, spacing: 4) {
-                Text(context.attributes.title).font(.caption).foregroundStyle(.secondary)
+                Text(context.state.title).font(.caption).foregroundStyle(.secondary)
                 Text(context.state.line).font(.headline)
                 if !context.state.reading.isEmpty { Text(context.state.reading).font(.subheadline) }
                 if !context.state.translation.isEmpty { Text(context.state.translation).font(.subheadline) }

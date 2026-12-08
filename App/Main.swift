@@ -10,32 +10,40 @@ struct ContentView: View {
     @State private var raw = ""
     @State private var settings = false
     @State private var library = false
+    @State private var lyricSearch = false
     @AppStorage("scrollLyrics") private var scrollLyrics = true
     @AppStorage("keepAwake") private var keepAwake = true
     @AppStorage("originalSize") private var originalSize = 34.0
     @AppStorage("readingSize") private var readingSize = 24.0
     @AppStorage("translationSize") private var translationSize = 24.0
-    @AppStorage("showControls") private var showControls = false
+    @AppStorage("showControlsV13") private var showControls = true
     var body: some View {
         GeometryReader { g in
             VStack(spacing: 12) {
-                HStack { VStack(alignment: .leading) { Text(m.title.isEmpty ? "MiniLyrics" : m.title).font(.headline); Text(m.artist).font(.caption).foregroundStyle(.secondary) }; Spacer(); Button { m.loadPlaylists(); library = true } label: { Image(systemName: "music.note.list") }; Button { settings = true } label: { Image(systemName: "gearshape") } }
+                HStack { VStack(alignment: .leading) { Text(m.title.isEmpty ? "MiniLyrics" : m.title).font(.headline); Text(m.artist).font(.caption).foregroundStyle(.secondary) }; Spacer(); Button { lyricSearch = true } label: { Image(systemName: "magnifyingglass").accessibilityLabel("가사 검색") }; Button { m.loadPlaylists(); library = true } label: { Image(systemName: "music.note.list") }; Button { settings = true } label: { Image(systemName: "gearshape") } }
                 Spacer()
-                if m.playing {
+                if m.unsynced && !m.lines.isEmpty {
+                    Text("일반 가사 · 싱크 미설정").font(.caption).foregroundStyle(.orange)
+                    ScrollView { VStack(spacing: 18) { ForEach(m.lines.indices, id: \.self) { i in VStack { Text(m.lines[i].text).font(.system(size: originalSize)); Text(m.lines[i].reading).foregroundStyle(.cyan); Text(m.lines[i].translation) } } } }
+                } else if m.playing {
                     if scrollLyrics && !m.lines.isEmpty {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 VStack(spacing: 24) {
                                     ForEach(m.lines.indices, id: \.self) { i in
+                                        Button { m.seekToLyric(i) } label: {
                                         VStack(spacing: 5) {
                                             Text(m.lines[i].text).font(.system(size: originalSize, weight: .bold))
                                             Text(m.lines[i].reading).font(.system(size: readingSize)).foregroundStyle(.cyan)
                                             Text(m.lines[i].translation).font(.system(size: translationSize))
-                                        }.opacity(m.index == i ? 1 : 0.28).id(i)
+                                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
+                                        }.buttonStyle(.plain).opacity(m.index == i ? 1 : 0.28).id(i)
+                                        .accessibilityHint("이 가사의 재생 위치로 이동")
                                     }
                                 }.frame(maxWidth: .infinity).padding(.vertical, 24)
                             }.onChange(of: m.index) { _, value in if let value { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(value, anchor: .center) } } }
                             .onAppear { if let i = m.index { proxy.scrollTo(i, anchor: .center) } }
+                            .onChange(of: m.trackRevision) { _, _ in proxy.scrollTo(0, anchor: .top) }
                         }
                     } else {
                     Text(m.current?.text ?? "…").font(.system(size: g.size.width > g.size.height ? originalSize * 1.2 : originalSize, weight: .bold))
@@ -45,15 +53,16 @@ struct ContentView: View {
 
                 } else { Color.clear.frame(height: 1) }
                 Spacer()
-                if showControls { HStack(spacing: 30) { Button { m.previous() } label: { Image(systemName: "backward.fill") }; Button { m.togglePlayback() } label: { Image(systemName: m.playing ? "pause.fill" : "play.fill") }; Button { m.next() } label: { Image(systemName: "forward.fill") } } }
+                if showControls { HStack(spacing: 30) { Button { m.previous() } label: { Image(systemName: "backward.end.fill").frame(minWidth: 44, minHeight: 44).accessibilityLabel("이전 곡") }; Button { m.togglePlayback() } label: { Image(systemName: m.playing ? "pause.fill" : "play.fill").frame(minWidth: 44, minHeight: 44).accessibilityLabel(m.playing ? "일시정지" : "재생") }; Button { m.next() } label: { Image(systemName: "forward.end.fill").frame(minWidth: 44, minHeight: 44).accessibilityLabel("다음 곡") } } }
+                if m.lines.isEmpty { Text(m.status).font(.caption).foregroundStyle(.secondary) }
                 if !m.translationStatus.isEmpty { Text(m.translationStatus).font(.caption).foregroundStyle(.secondary) }
                 HStack { Button(m.translating ? "번역 취소" : "발음·번역") { if m.translating { m.cancelTranslation() } else { m.translate() } }; Spacer(); Button("재번역") { m.translate(force: true) }.disabled(m.translating || m.lines.isEmpty) }.font(.caption)
                 HStack { Text(String(format: "%.1fs", m.position)); Spacer(); Button("실시간 현황") { Task { await m.beginActivity() } } }
             }.multilineTextAlignment(.center).padding().frame(maxWidth: .infinity,maxHeight: .infinity).background(.black).foregroundStyle(.white)
-        }.onAppear { UIApplication.shared.isIdleTimerDisabled = keepAwake }.onChange(of: keepAwake) { _, value in UIApplication.shared.isIdleTimerDisabled = value }.onDisappear { UIApplication.shared.isIdleTimerDisabled = false }.preferredColorScheme(.dark).sheet(isPresented: $library) { NavigationStack { List { ForEach(m.playlists, id: \.persistentID) { list in VStack(alignment: .leading) { Text(list.name ?? "재생목록"); HStack { Button("전체 재생") { m.playPlaylist(list, shuffle: false); library = false }.buttonStyle(.borderless); Button("셔플") { m.playPlaylist(list, shuffle: true); library = false }.buttonStyle(.borderless) } } } }.navigationTitle("재생목록") } }.sheet(isPresented: $settings) {
+        }.onAppear { UIApplication.shared.isIdleTimerDisabled = keepAwake }.onChange(of: keepAwake) { _, value in UIApplication.shared.isIdleTimerDisabled = value }.onDisappear { UIApplication.shared.isIdleTimerDisabled = false }.preferredColorScheme(.dark).sheet(isPresented: $lyricSearch) { LyricSearchView().environmentObject(m) }.sheet(isPresented: $library) { NavigationStack { List { ForEach(m.playlists, id: \.persistentID) { list in VStack(alignment: .leading) { Text(list.name ?? "재생목록"); HStack { Button("전체 재생") { m.playPlaylist(list, shuffle: false); library = false }.buttonStyle(.borderless); Button("셔플") { m.playPlaylist(list, shuffle: true); library = false }.buttonStyle(.borderless) } } } }.navigationTitle("재생목록") } }.sheet(isPresented: $settings) {
             NavigationStack { Form {
                 Section("화면") { Toggle("전체 가사 자동 스크롤", isOn: $scrollLyrics); Toggle("자동 잠금 방지", isOn: $keepAwake); Toggle("재생 버튼 표시", isOn: $showControls); Slider(value: $originalSize, in: 18...64) { Text("원문 크기") }; Slider(value: $readingSize, in: 12...48) { Text("발음 크기") }; Slider(value: $translationSize, in: 12...48) { Text("번역 크기") } }
-                Section("음악") { Toggle("수동 재생 / 테스트", isOn: $m.manual); TextField("곡 제목", text: $m.title); TextField("가수", text: $m.artist); Button("가사 검색") { Task { await m.search() } }; if m.manual { Button(m.playing ? "정지" : "재생") { m.playing.toggle() }; Button("처음부터") { m.position = 0 } }; Text(m.status) }
+                Section("음악") { Toggle("수동 재생 / 테스트", isOn: $m.manual); TextField("곡 제목", text: $m.title); TextField("가수", text: $m.artist); Button("가사 검색") { settings = false; lyricSearch = true }; if m.manual { Button(m.playing ? "정지" : "재생") { m.playing.toggle() }; Button("처음부터") { m.position = 0 } }; Text(m.status) }
                 Section("자동 발음 / 번역 (Gemini)") {
                     Toggle("자동 생성", isOn: $m.autoTranslate)
                     SecureField("Gemini API 키", text: $m.apiKey).textInputAutocapitalization(.never).autocorrectionDisabled()

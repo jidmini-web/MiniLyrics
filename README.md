@@ -12,3 +12,18 @@ v1.1 독립 구현 기반. 기존 번들 ID kr.lyricsbridge.dynamic 유지. 앱 
 
 ## 미해결 및 검증
 Swift 문법 검사만 수행. Xcode 타입 검사/빌드, 실제 기기, Gemini 요청, 위젯 서명 미검증. 백그라운드에서 앱이 suspend되면 타이머가 멈추므로 CarPlay 연속 갱신은 미해결. Live Activity 제목은 곡 변경 후 다시 시작해야 갱신. 원본 IPA 코드나 리소스 복제 없음. 터치 싱크 화면 자체 자동 스크롤 및 재생목록 상세 곡 선택은 미구현. 저장 가사 관리 기능은 목록/삭제 범위. 기존 번들 ID 유지에도 재서명 설정에 따라 저장 데이터 유지 여부가 달라짐.
+
+## v1.3
+- 기본 재생 제어 표시 (이전/재생·일시정지/다음).
+- 시스템 음악 변경 알림 및 기존 0.25초 폴링 병행, 곡 ID 비교, 이전 가사 요청 취소 및 응답 검증.
+- 곡 변경 시 가사/스크롤 초기화, Live Activity 제목을 동적 상태로 이동.
+- 수동 테스트 모드를 끄고 Apple Music으로 실제 곡 전환을 검증하세요.
+- Swift 구문 검사만 수행. iOS SDK 빌드, 실제 기기, 백그라운드/CarPlay 검증 필요.
+
+## v1.4
+- 전체 가사 화면에서 가사 줄을 탭하면 해당 LRC 시간으로 Apple Music 재생 위치를 이동합니다. 곡별 오프셋을 반영합니다.
+- 터치 싱크 제작 화면은 기존 시간 기록 동작을 유지합니다.
+- 실제 iOS 재생 위치 변경 및 Xcode 빌드 검증 필요.
+
+## v1.5
+- Main search sheet: LRCLIB candidates, plain/synced badges, preview and explicit apply. Plain lyrics require manual timing; no invented timestamps. Existing automatic lookup and bundle IDs retained. iOS build/device test pending.

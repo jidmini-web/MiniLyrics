@@ -30,3 +30,28 @@ enum Lyrics {
         return parse(try JSONDecoder().decode(Result.self, from: data).syncedLyrics ?? "")
     }
 }
+
+struct LyricCandidate: Decodable, Identifiable {
+    let id: Int
+    let trackName: String
+    let artistName: String
+    let albumName: String?
+    let duration: Double?
+    let instrumental: Bool?
+    let plainLyrics: String?
+    let syncedLyrics: String?
+    var timedLines: [LyricLine] { Lyrics.parse(syncedLyrics ?? "") }
+    var hasSync: Bool { !timedLines.isEmpty }
+    var plainLines: [LyricLine] { (plainLyrics ?? "").components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { LyricLine(time: 0, text: $0) } }
+    var usable: Bool { hasSync || !plainLines.isEmpty }
+}
+extension Lyrics {
+    static func candidates(title: String, artist: String) async throws -> [LyricCandidate] {
+        var url = URLComponents(string: "https://lrclib.net/api/search")!
+        url.queryItems = [.init(name: "track_name", value: title)]
+        if !artist.isEmpty { url.queryItems?.append(.init(name: "artist_name", value: artist)) }
+        let (data, response) = try await URLSession.shared.data(from: url.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode([LyricCandidate].self, from: data).filter { $0.usable }
+    }
+}

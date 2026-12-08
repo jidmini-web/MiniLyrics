@@ -6,6 +6,8 @@ import ActivityKit
     @Published var title = ""
     @Published var artist = ""
     @Published var lines: [LyricLine] = []
+    @Published var unsynced = false
+    private var stamped: Set<Int> = []
     @Published var index: Int? = nil
     @Published var position: Double = 0
     @Published var offset: Double = 0 { didSet { if !loadingOffset { UserDefaults.standard.set(offset, forKey: "offset:" + cacheKey) } } }
@@ -14,12 +16,37 @@ import ActivityKit
     @Published var activePlaylist: MPMediaPlaylist?
     func loadPlaylists() { playlists = MPMediaQuery.playlists().collections?.compactMap { $0 as? MPMediaPlaylist } ?? [] }
     func playPlaylist(_ list: MPMediaPlaylist, shuffle: Bool) { guard !list.items.isEmpty else { return }; manual = false; activePlaylist = list; player.setQueue(with: MPMediaItemCollection(items: list.items)); player.shuffleMode = shuffle ? .songs : .off; player.play() }
-    func togglePlayback() { if manual { playing.toggle() } else if playing { player.pause() } else { player.play() } }
-    func previous() { if !manual { player.skipToPreviousItem() } }
-    func next() { if !manual { player.skipToNextItem() } }
-    func stamp(_ i: Int) { guard lines.indices.contains(i) else { return }; lines[i].time = max(0, position + offset) }
-    func saveTiming() { cancelTranslation(); lines.sort { $0.time < $1.time }; save(); if autoTranslate { translate() } }
-    func importPlain(_ text: String) { cancelTranslation(); requestID = UUID(); lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.enumerated().map { LyricLine(time: Double($0.offset) * 3, text: $0.element) }; save() }
+    func togglePlayback() { if manual { playing.toggle() } else if player.playbackState == .playing { player.pause() } else { player.play() }; tick() }
+    func previous() { if !manual { player.skipToPreviousItem(); tick() } }
+    func next() { if !manual { player.skipToNextItem(); tick() } }
+    func seekToLyric(_ i: Int) {
+        guard !unsynced, lines.indices.contains(i) else { return }
+        let target = max(0, lines[i].time - offset)
+        guard target.isFinite else { return }
+        if manual {
+            position = target
+        } else {
+            guard let item = player.nowPlayingItem else { return }
+            let duration = item.playbackDuration
+            let bounded = duration.isFinite && duration > 0 ? min(target, duration) : target
+            player.currentPlaybackTime = bounded
+            position = bounded
+        }
+        index = lines.lastIndex { $0.time <= position + offset + 0.0001 }
+        publish()
+    }
+    func stamp(_ i: Int) { guard lines.indices.contains(i) else { return }; lines[i].time = max(0, position + offset); stamped.insert(i) }
+    func saveTiming() { if unsynced && stamped.count != lines.count { status = "모든 가사 줄의 싱크를 지정하세요 (\(stamped.count)/\(lines.count))"; return }; unsynced = false; cancelTranslation(); lines.sort { $0.time < $1.time }; save(); if autoTranslate { translate() } }
+    func importPlain(_ text: String) { cancelTranslation(); requestID = UUID(); unsynced = true; stamped = []; index = nil; lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { LyricLine(time: 0, text: $0) }; status = "일반 가사: 터치 싱크 제작 필요"; save(); if autoTranslate { translate() } }
+    func selectCandidate(_ candidate: LyricCandidate, for key: String, revision: UUID) -> Bool {
+        guard cacheKey == key, trackRevision == revision else { return false }
+        searchTask?.cancel(); cancelTranslation(); requestID = UUID(); stamped = []; index = nil
+        let timed = candidate.timedLines
+        unsynced = timed.isEmpty; lines = unsynced ? candidate.plainLines : timed
+        status = unsynced ? "일반 가사: 터치 싱크 제작 필요" : "선택한 싱크 가사 적용 완료"
+        save(); if autoTranslate { translate() }; publish(); return true
+    }
+
     var savedKeys: [String] { UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("lyrics:") }.sorted() }
     func deleteSaved(_ key: String) { UserDefaults.standard.removeObject(forKey: key); objectWillChange.send() }
     @Published var status = "Apple Music을 재생하거나 직접 검색하세요."
@@ -58,6 +85,12 @@ import ActivityKit
     }
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var timer: Timer?
+    private var songObserver: NSObjectProtocol?
+    private var stateObserver: NSObjectProtocol?
+    private var searchTask: Task<Void, Never>?
+    private var trackIdentity: String?
+    private var wasManual = false
+    @Published private(set) var trackRevision = UUID()
     private var activity: Activity<LyricsActivity>?
     private var lastKey = ""
     private var requestID = UUID()
@@ -65,37 +98,56 @@ import ActivityKit
     var cacheKey: String { "lyrics:" + artist + ":" + title }
     func start() {
         guard timer == nil else { return }
-        MPMediaLibrary.requestAuthorization { _ in }
+        player.beginGeneratingPlaybackNotifications()
+        songObserver = NotificationCenter.default.addObserver(forName: .MPMusicPlayerControllerNowPlayingItemDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        stateObserver = NotificationCenter.default.addObserver(forName: .MPMusicPlayerControllerPlaybackStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        MPMediaLibrary.requestAuthorization { [weak self] _ in Task { @MainActor in self?.tick() } }
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
         tick()
     }
     func tick() {
         if !manual {
+            if wasManual { trackIdentity = nil; wasManual = false }
             if let item = player.nowPlayingItem, let name = item.title {
                 let a = item.artist ?? ""
-                if title != name || artist != a { cancelTranslation(); title = name; artist = a; lines = []; index = nil; Task { await search() } }
+                let identity = "\(item.persistentID)|\(item.playbackStoreID)|\(name)|\(a)|\(item.albumTitle ?? "")"
+                if trackIdentity != identity || title != name || artist != a {
+                    searchTask?.cancel(); cancelTranslation(); requestID = UUID()
+                    trackIdentity = identity; title = name; artist = a
+                    lines = []; unsynced = false; stamped = []; index = nil; position = 0; trackRevision = UUID()
+                    status = "새 곡 가사 검색 중…"
+                    searchTask = Task { await search() }
+                }
+            } else if trackIdentity != nil && player.playbackState == .stopped {
+                searchTask?.cancel(); cancelTranslation(); requestID = UUID()
+                trackIdentity = nil; title = ""; artist = ""; lines = []; unsynced = false; stamped = []; index = nil; position = 0
+                trackRevision = UUID(); status = "재생 중인 곡 없음"
             }
             let p = player.currentPlaybackTime
             if p.isFinite && p >= 0 { position = p }
             playing = player.playbackState == .playing
-        } else if playing { position += 0.25 }
-        let nextIndex = lines.lastIndex { $0.time <= position + offset }
+        } else { wasManual = true; if playing { position += 0.25 } }
+        let nextIndex = unsynced ? nil : lines.lastIndex { $0.time <= position + offset }
         if index != nextIndex { index = nextIndex }
         publish()
     }
     func search() async {
-        cancelTranslation(); let id = UUID(); requestID = id
+        guard !Task.isCancelled else { return }; cancelTranslation(); let id = UUID(); requestID = id
         let key = cacheKey
         loadingOffset = true; offset = UserDefaults.standard.double(forKey: "offset:" + key); loadingOffset = false
-        if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([LyricLine].self, from: data) { lines = saved; status = "저장된 가사"; if autoTranslate { translate() }; return }
+        if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([LyricLine].self, from: data) { lines = saved; unsynced = UserDefaults.standard.bool(forKey: "unsynced:" + key); stamped = []; status = unsynced ? "일반 가사: 터치 싱크 제작 필요" : "저장된 가사"; if autoTranslate { translate() }; return }
         do {
             let result = try await Lyrics.fetch(title: title, artist: artist)
-            guard requestID == id, cacheKey == key else { return }
-            lines = result; status = result.isEmpty ? "싱크 가사 없음" : "가사 검색 완료"; save(); if autoTranslate { translate() }
-        } catch { if requestID == id { status = "검색 실패: 직접 LRC를 등록하세요." } }
+            guard !Task.isCancelled, requestID == id, cacheKey == key else { return }
+            unsynced = false; lines = result; status = result.isEmpty ? "싱크 가사 없음" : "가사 검색 완료"; if !result.isEmpty { save(); if autoTranslate { translate() } }
+        } catch { if !Task.isCancelled && requestID == id { status = "자동 검색 실패: 가사 검색에서 직접 선택하세요." } }
     }
-    func save() { if let data = try? JSONEncoder().encode(lines) { UserDefaults.standard.set(data, forKey: cacheKey) } }
-    func importLRC(_ raw: String) { cancelTranslation(); requestID = UUID(); lines = Lyrics.parse(raw); index = nil; save(); status = "\(lines.count)줄 저장"; if autoTranslate { translate() } }
+    func save() { UserDefaults.standard.set(unsynced, forKey: "unsynced:" + cacheKey); if let data = try? JSONEncoder().encode(lines) { UserDefaults.standard.set(data, forKey: cacheKey) } }
+    func importLRC(_ raw: String) { cancelTranslation(); requestID = UUID(); unsynced = false; stamped = []; lines = Lyrics.parse(raw); index = nil; save(); status = "\(lines.count)줄 저장"; if autoTranslate { translate() } }
     func beginActivity() async {
         await endActivity()
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { status = "실시간 현황이 비활성화되어 있습니다."; return }
@@ -107,7 +159,7 @@ import ActivityKit
     func endActivity() async { for a in Activity<LyricsActivity>.activities { await a.end(nil, dismissalPolicy: .immediate) }; activity = nil; lastKey = "" }
     func state() -> LyricsActivity.ContentState {
         let next = index.map { $0 + 1 } ?? 0
-        return .init(line: playing ? (current?.text ?? "…") : "", reading: playing ? (current?.reading ?? "") : "", translation: playing ? (current?.translation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
+        return .init(title: title, artist: artist, line: playing ? (current?.text ?? "…") : "", reading: playing ? (current?.reading ?? "") : "", translation: playing ? (current?.translation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
     }
     func publish() {
         guard let activity else { return }
