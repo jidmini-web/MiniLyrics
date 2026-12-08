@@ -1,0 +1,32 @@
+import Foundation
+struct LyricLine: Codable, Identifiable {
+    var time: Double
+    var text: String
+    var reading: String = ""
+    var translation: String = ""
+    var id: Double { time }
+}
+enum Lyrics {
+    static func parse(_ raw: String) -> [LyricLine] {
+        let regex = try! NSRegularExpression(pattern: #"\[(\d+):(\d+(?:\.\d+)?)\]"#)
+        return raw.components(separatedBy: .newlines).flatMap { row -> [LyricLine] in
+            let ns = row as NSString
+            let matches = regex.matches(in: row, range: NSRange(location: 0, length: ns.length))
+            guard let last = matches.last else { return [] }
+            let text = ns.substring(from: NSMaxRange(last.range)).trimmingCharacters(in: .whitespaces)
+            let fields = text.components(separatedBy: " | ")
+            return matches.compactMap { m in
+                guard let min = Double(ns.substring(with: m.range(at: 1))), let sec = Double(ns.substring(with: m.range(at: 2))) else { return nil }
+                return LyricLine(time: min * 60 + sec, text: fields[0], reading: fields.count > 1 ? fields[1] : "", translation: fields.count > 2 ? fields[2] : "")
+            }
+        }.sorted { $0.time < $1.time }
+    }
+    static func fetch(title: String, artist: String) async throws -> [LyricLine] {
+        var url = URLComponents(string: "https://lrclib.net/api/get")!
+        url.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)]
+        let (data, response) = try await URLSession.shared.data(from: url.url!)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.resourceUnavailable) }
+        struct Result: Decodable { var syncedLyrics: String? }
+        return parse(try JSONDecoder().decode(Result.self, from: data).syncedLyrics ?? "")
+    }
+}
