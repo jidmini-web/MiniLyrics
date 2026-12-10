@@ -27,3 +27,11 @@ Swift 문법 검사만 수행. Xcode 타입 검사/빌드, 실제 기기, Gemini
 
 ## v1.5
 - Main search sheet: LRCLIB candidates, plain/synced badges, preview and explicit apply. Plain lyrics require manual timing; no invented timestamps. Existing automatic lookup and bundle IDs retained. iOS build/device test pending.
+
+## v1.6
+- WidgetBundle: 일반 소형/중형 위젯과 기존 Live Activity를 함께 등록.
+- App Group을 통한 최신 가사 공유. 서명 도구에서 앱과 확장에 동일한 App Group 권한이 유지되어야 함.
+- 일반 위젯은 WidgetKit 갱신 제한 때문에 실시간 가사를 보장하지 않음. Live Activity는 앱이 실행되는 동안 기존 방식으로 갱신.
+- Gemini HTTP 500/502/503/504 최대 3회 재시도. 모델 자동 변경 없음.
+- 원본 IPA의 구조를 참고한 독립 구현. 원본 실행 코드 포함하지 않음. 백그라운드 오디오 유지 및 CarPlay 독립 지연 기능은 미구현.
+- iOS/CarPlay 실기기 및 Xcode 빌드 미검증. 무료 재서명 시 App Group 권한이 제거될 수 있음.

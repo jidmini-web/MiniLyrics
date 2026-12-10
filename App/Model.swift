@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import MediaPlayer
 import ActivityKit
+import WidgetKit
 @MainActor final class Model: ObservableObject {
     @Published var title = ""
     @Published var artist = ""
@@ -161,9 +162,21 @@ import ActivityKit
         let next = index.map { $0 + 1 } ?? 0
         return .init(title: title, artist: artist, line: playing ? (current?.text ?? "…") : "", reading: playing ? (current?.reading ?? "") : "", translation: playing ? (current?.translation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
     }
+    private var lastSnapshot: WidgetSnapshot?
+    private var lastWidgetReload = Date.distantPast
     func publish() {
+        let s = state()
+        let snapshot = WidgetSnapshot(title: s.title, line: s.line, reading: s.reading, translation: s.translation)
+        if snapshot != lastSnapshot {
+            let changedTrack = lastSnapshot?.title != snapshot.title
+            snapshot.save(); lastSnapshot = snapshot
+            if changedTrack || Date().timeIntervalSince(lastWidgetReload) > 900 {
+                WidgetCenter.shared.reloadTimelines(ofKind: "MiniLyricsSmall")
+                lastWidgetReload = Date()
+            }
+        }
         guard let activity else { return }
-        let s = state(); let key = "\(s)"
+        let key = "\(s)"
         guard key != lastKey else { return }; lastKey = key
         Task { await activity.update(.init(state: s, staleDate: nil)) }
     }

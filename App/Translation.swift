@@ -6,6 +6,15 @@ enum Translation {
         struct Candidate: Decodable { struct Content: Decodable { struct Part: Decodable { let text: String? }; let parts: [Part]? }; let content: Content? }
         let candidates: [Candidate]?
     }
+    static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        for delay in [2, 5, 10] {
+            try Task.checkCancellation()
+            let result = try await URLSession.shared.data(for: request)
+            guard let http = result.1 as? HTTPURLResponse, [500, 502, 503, 504].contains(http.statusCode) else { return result }
+            try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+        }
+        return try await URLSession.shared.data(for: request)
+    }
     static func generate(_ lines: [LyricLine], key: String, model: String) async throws -> [Row] {
         guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw NSError(domain: "Translation", code: 1, userInfo: [NSLocalizedDescriptionKey: "Gemini API 키를 설정하세요."]) }
         guard model.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil else { throw URLError(.badURL) }
@@ -26,7 +35,7 @@ enum Translation {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await send(request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw NSError(domain: "Translation", code: 2, userInfo: [NSLocalizedDescriptionKey: "Gemini 요청 실패 (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0))"] ) }
             let envelope = try JSONDecoder().decode(Envelope.self, from: data)
             let raw = envelope.candidates?.first?.content?.parts?.compactMap(\.text).joined() ?? ""

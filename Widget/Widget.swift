@@ -1,7 +1,7 @@
 import WidgetKit
 import SwiftUI
 import ActivityKit
-@main struct LyricsWidget: Widget {
+struct LyricsWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LyricsActivity.self) { context in
             VStack(alignment: .leading, spacing: 4) {
@@ -16,5 +16,36 @@ import ActivityKit
                 DynamicIslandExpandedRegion(.bottom) { VStack { Text(context.state.reading); Text(context.state.translation) }.font(.caption) }
             } compactLeading: { Image(systemName: "music.note") } compactTrailing: { Text(context.state.line).lineLimit(1).frame(maxWidth: 90) } minimal: { Image(systemName: "music.note") }
         }
+    }
+}
+
+struct LyricsEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetSnapshot
+}
+struct LyricsProvider: TimelineProvider {
+    func placeholder(in context: Context) -> LyricsEntry { .init(date: Date(), snapshot: .empty) }
+    func getSnapshot(in context: Context, completion: @escaping (LyricsEntry) -> Void) { completion(.init(date: Date(), snapshot: .load())) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<LyricsEntry>) -> Void) {
+        completion(Timeline(entries: [.init(date: Date(), snapshot: .load())], policy: .after(Date().addingTimeInterval(900))))
+    }
+}
+struct LyricsSmallWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "MiniLyricsSmall", provider: LyricsProvider()) { entry in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.snapshot.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(entry.snapshot.line).font(.headline).lineLimit(2)
+                if !entry.snapshot.reading.isEmpty { Text(entry.snapshot.reading).font(.caption).lineLimit(2) }
+                if !entry.snapshot.translation.isEmpty { Text(entry.snapshot.translation).font(.caption).lineLimit(2) }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .containerBackground(.black, for: .widget).foregroundStyle(.white)
+        }.configurationDisplayName("MiniLyrics").description("현재 음악의 원문, 발음, 번역").supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+@main struct MiniLyricsBundle: WidgetBundle {
+    var body: some Widget {
+        LyricsSmallWidget()
+        LyricsWidget()
     }
 }
