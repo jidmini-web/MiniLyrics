@@ -24,7 +24,7 @@ struct WidgetSnapshot: Codable, Equatable {
     }
     static func load() -> Self { packet().current }
     func save(future: [WidgetFrame]) -> Bool {
-        guard let url else { return false }
+        guard let url = Self.url else { return false }
         do { try JSONEncoder().encode(WidgetPacket(current: self, future: future)).write(to: url, options: .atomic); return true } catch { return false }
     }
 }
