@@ -3,7 +3,8 @@ import UIKit
 import MediaPlayer
 @main struct DynamicLyricsKRApp: App {
     @StateObject private var model = Model()
-    var body: some Scene { WindowGroup { ContentView().environmentObject(model).onAppear { model.start() } } }
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some Scene { WindowGroup { ContentView().environmentObject(model).onAppear { model.start() }.onChange(of: scenePhase) { _, phase in if phase == .active { model.refreshPresentation() } } } }
 }
 struct ContentView: View {
     @EnvironmentObject var m: Model
@@ -78,7 +79,14 @@ struct ContentView: View {
                 Section("터치 싱크 제작") { Text(String(format: "현재 %.2f초", m.position)); ForEach(m.lines.indices, id: \.self) { i in Button { m.stamp(i) } label: { HStack { Text(m.lines[i].text); Spacer(); Text(String(format: "%.2f", m.lines[i].time)) } } }; Button("싱크 저장") { m.saveTiming() } }
                 Section("저장된 가사 관리") { ForEach(m.savedKeys, id: \.self) { key in HStack { Text(String(key.dropFirst(7))); Spacer(); Button(role: .destructive) { m.deleteSaved(key) } label: { Image(systemName: "trash") }.buttonStyle(.borderless) } } }
                 Section("발음 / 번역 편집") { ForEach(m.lines.indices, id: \.self) { i in VStack(alignment: .leading) { Text(m.lines[i].text); TextField("한글 발음", text: $m.lines[i].reading); TextField("한국어 번역", text: $m.lines[i].translation) } }; Button("편집 저장") { m.save() } }
-                Button("실시간 현황 종료") { Task { await m.endActivity() } }
+                Section("위젯 / 잠금화면 진단") {
+                    Toggle("실시간 현황 자동 시작", isOn: $m.autoActivity)
+                    Text(m.activityStatus).font(.caption)
+                    Text(m.widgetStatus).font(.caption)
+                    Button("위젯 다시 갱신") { m.refreshPresentation() }
+                    Button("실시간 현황 시작") { Task { await m.beginActivity() } }
+                    Button("실시간 현황 종료") { m.autoActivity = false; Task { await m.endActivity() } }
+                }
             }.navigationTitle("설정").toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { settings = false } } } }
         }
     }

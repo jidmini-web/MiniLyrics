@@ -3,6 +3,7 @@ import SwiftUI
 import MediaPlayer
 import ActivityKit
 import WidgetKit
+import UIKit
 @MainActor final class Model: ObservableObject {
     @Published var title = ""
     @Published var artist = ""
@@ -93,6 +94,15 @@ import WidgetKit
     private var wasManual = false
     @Published private(set) var trackRevision = UUID()
     private var activity: Activity<LyricsActivity>?
+    @Published var activityStatus = "실시간 현황 대기"
+    @Published var widgetStatus = "공유 저장소 확인 대기"
+    @Published var autoActivity = UserDefaults.standard.object(forKey: "autoActivity") as? Bool ?? true { didSet { UserDefaults.standard.set(autoActivity, forKey: "autoActivity"); if !autoActivity { Task { await endActivity() } } else { lastActivityAttempt = .distantPast } } }
+    private var activityStarting = false
+    private var lastActivityAttempt = Date.distantPast
+    private var lastTimelineSignature = ""
+    private var lastTimelinePosition: Double = 0
+    private var lastTimelineDate = Date.distantPast
+    private var activityUpdateTask: Task<Void, Never>?
     private var lastKey = ""
     private var requestID = UUID()
     var current: LyricLine? { index.flatMap { lines.indices.contains($0) ? lines[$0] : nil } }
@@ -150,14 +160,31 @@ import WidgetKit
     func save() { UserDefaults.standard.set(unsynced, forKey: "unsynced:" + cacheKey); if let data = try? JSONEncoder().encode(lines) { UserDefaults.standard.set(data, forKey: cacheKey) } }
     func importLRC(_ raw: String) { cancelTranslation(); requestID = UUID(); unsynced = false; stamped = []; lines = Lyrics.parse(raw); index = nil; save(); status = "\(lines.count)줄 저장"; if autoTranslate { translate() } }
     func beginActivity() async {
-        await endActivity()
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { status = "실시간 현황이 비활성화되어 있습니다."; return }
+        guard !activityStarting else { return }
+        guard UIApplication.shared.applicationState == .active else { activityStatus = "앱을 열고 실시간 현황을 시작하세요"; return }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { activityStatus = "실시간 현황 권한 꺼짐: 아이폰 설정 확인"; return }
+        guard !title.isEmpty else { activityStatus = "음악을 먼저 재생하세요"; return }
+        activityStarting = true; lastActivityAttempt = Date()
+        defer { activityStarting = false }
+        if let existing = Activity<LyricsActivity>.activities.first(where: { $0.activityState == .active || $0.activityState == .stale }) {
+            activity = existing; lastKey = ""; activityStatus = "실시간 현황 연결됨"; publish(); return
+        }
         do {
             activity = try Activity.request(attributes: LyricsActivity(title: title, artist: artist), content: .init(state: state(), staleDate: nil), pushType: nil)
-            status = "실시간 현황 시작"; lastKey = ""
-        } catch { status = error.localizedDescription }
+            activityStatus = "실시간 현황 시작 성공"; lastKey = ""
+            publish()
+        } catch { activityStatus = "시작 실패: \(String(describing: error)) / \(error.localizedDescription)" }
     }
-    func endActivity() async { for a in Activity<LyricsActivity>.activities { await a.end(nil, dismissalPolicy: .immediate) }; activity = nil; lastKey = "" }
+    func endActivity() async {
+        activityUpdateTask?.cancel(); activityUpdateTask = nil
+        activity = nil; lastKey = ""
+        for a in Activity<LyricsActivity>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+        activityStatus = "실시간 현황 종료"
+    }
+    func refreshPresentation() {
+        lastSnapshot = nil; lastTimelineSignature = ""; lastTimelineDate = .distantPast
+        lastActivityAttempt = .distantPast; tick()
+    }
     func state() -> LyricsActivity.ContentState {
         let next = index.map { $0 + 1 } ?? 0
         return .init(title: title, artist: artist, line: playing ? (current?.text ?? "…") : "", reading: playing ? (current?.reading ?? "") : "", translation: playing ? (current?.translation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
@@ -167,17 +194,42 @@ import WidgetKit
     func publish() {
         let s = state()
         let snapshot = WidgetSnapshot(title: s.title, line: s.line, reading: s.reading, translation: s.translation)
-        if snapshot != lastSnapshot {
-            let changedTrack = lastSnapshot?.title != snapshot.title
-            snapshot.save(); lastSnapshot = snapshot
-            if changedTrack || Date().timeIntervalSince(lastWidgetReload) > 900 {
-                WidgetCenter.shared.reloadTimelines(ofKind: "MiniLyricsSmall")
-                lastWidgetReload = Date()
+        let now = Date()
+        let signature = "\(trackRevision)|\(playing)|\(offset)|\(unsynced)|\(lines.hashValueForWidget)"
+        let expected = lastTimelinePosition + (playing ? now.timeIntervalSince(lastTimelineDate) : 0)
+        let timelineChanged = signature != lastTimelineSignature || abs(position - expected) > 3 || now.timeIntervalSince(lastTimelineDate) > 120
+        if snapshot != lastSnapshot || timelineChanged {
+            var future: [WidgetFrame] = []
+            if playing && !unsynced {
+                for line in lines where line.time - offset > position && line.time - offset - position <= 180 {
+                    future.append(.init(date: now.addingTimeInterval(line.time - offset - position), snapshot: .init(title: title, line: line.text, reading: line.reading, translation: line.translation)))
+                    if future.count >= 40 { break }
+                }
             }
+            let ok = snapshot.save(future: future.sorted { $0.date < $1.date })
+            widgetStatus = ok ? "App Group 저장 성공 · 위젯 갱신은 iOS 관리" : "App Group 접근 실패 · 재서명 권한 확인"
+            lastSnapshot = snapshot
+            if timelineChanged || now.timeIntervalSince(lastWidgetReload) > 120 {
+                WidgetCenter.shared.reloadTimelines(ofKind: "MiniLyricsSmall")
+                lastWidgetReload = now; lastTimelineSignature = signature; lastTimelineDate = now; lastTimelinePosition = position
+            }
+        }
+        if let a = activity, a.activityState == .ended || a.activityState == .dismissed { activity = nil; lastKey = "" }
+        if activity == nil, autoActivity, playing, !title.isEmpty, !activityStarting, UIApplication.shared.applicationState == .active, now.timeIntervalSince(lastActivityAttempt) > 30 {
+            lastActivityAttempt = now
+            Task { await beginActivity() }
         }
         guard let activity else { return }
         let key = "\(s)"
         guard key != lastKey else { return }; lastKey = key
-        Task { await activity.update(.init(state: s, staleDate: nil)) }
+        activityUpdateTask?.cancel()
+        activityUpdateTask = Task { if !Task.isCancelled { await activity.update(.init(state: s, staleDate: nil)) } }
+    }
+}
+private extension Array where Element == LyricLine {
+    var hashValueForWidget: Int {
+        var h = Hasher(); h.combine(count)
+        for line in self { h.combine(line.time); h.combine(line.text); h.combine(line.reading); h.combine(line.translation) }
+        return h.finalize()
     }
 }

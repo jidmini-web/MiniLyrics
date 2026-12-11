@@ -27,7 +27,11 @@ struct LyricsProvider: TimelineProvider {
     func placeholder(in context: Context) -> LyricsEntry { .init(date: Date(), snapshot: .empty) }
     func getSnapshot(in context: Context, completion: @escaping (LyricsEntry) -> Void) { completion(.init(date: Date(), snapshot: .load())) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<LyricsEntry>) -> Void) {
-        completion(Timeline(entries: [.init(date: Date(), snapshot: .load())], policy: .after(Date().addingTimeInterval(900))))
+        let now = Date()
+        let packet = WidgetSnapshot.packet()
+        let current = packet.future.last(where: { $0.date <= now })?.snapshot ?? packet.current
+        let entries = [LyricsEntry(date: now, snapshot: current)] + packet.future.filter { $0.date > now }.map { LyricsEntry(date: $0.date, snapshot: $0.snapshot) }
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(180))))
     }
 }
 struct LyricsSmallWidget: Widget {
