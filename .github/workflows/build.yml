@@ -1,22 +1,42 @@
+name: Build MiniLyrics IPA
 
-name: Build unsigned IPA
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15
+
     steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - run: xcodegen generate
-      - run: xcodebuild -project DynamicLyricsKR.xcodeproj -scheme DynamicLyricsKR -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-      - run: |
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build iOS App
+        run: |
+          xcodebuild build \
+            -project DynamicLyricsKR.xcodeproj \
+            -scheme DynamicLyricsKR \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Create IPA
+        run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DynamicLyricsKR.app Payload/
-          zip -qry DynamicLyricsKR.ipa Payload
-      - uses: actions/upload-artifact@v4
+          zip -qr MiniLyrics.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
         with:
-          name: DynamicLyricsKR-IPA
-          path: DynamicLyricsKR.ipa
+          name: MiniLyrics-IPA
+          path: MiniLyrics.ipa
+          if-no-files-found: error
