@@ -6,8 +6,8 @@ settings:
   base:
     SWIFT_VERSION: '5.0'
     CODE_SIGNING_ALLOWED: NO
-    CURRENT_PROJECT_VERSION: 8
-    MARKETING_VERSION: 1.7
+    CURRENT_PROJECT_VERSION: 10
+    MARKETING_VERSION: 1.9
 targets:
   DynamicLyricsKR:
     type: application

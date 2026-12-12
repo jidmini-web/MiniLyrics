@@ -206,8 +206,7 @@ import UIKit
                     if future.count >= 40 { break }
                 }
             }
-            let ok = snapshot.save(future: future.sorted { $0.date < $1.date })
-            widgetStatus = ok ? "App Group 저장 성공 · 위젯 갱신은 iOS 관리" : "App Group 접근 실패 · 재서명 권한 확인"
+            widgetStatus = snapshot.saveStatus(future: future.sorted { $0.date < $1.date })
             lastSnapshot = snapshot
             if timelineChanged || now.timeIntervalSince(lastWidgetReload) > 120 {
                 WidgetCenter.shared.reloadTimelines(ofKind: "MiniLyricsSmall")

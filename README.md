@@ -42,3 +42,10 @@ Swift 문법 검사만 수행. Xcode 타입 검사/빌드, 실제 기기, Gemini
 - 설정의 위젯 / 잠금화면 진단에서 권한 및 오류 확인. 무료 재서명에서 App Group 권한이 제거되면 일반 위젯 공유가 실패할 수 있음.
 - 앱이 백그라운드에서 정지되면 Live Activity 연속 갱신 및 다음 곡 인식은 보장되지 않음. 원본과 동일한 백그라운드 오디오 동작은 구현하지 않음.
 - macOS-15 수동 빌드. 실제 Xcode 빌드 및 기기 테스트 필요.
+
+## v1.8
+- iOS 18+ small Live Activity layout for iOS 26 CarPlay Dashboard, independent of App Group.
+- Existing lock screen layout and activity update logic preserved.
+- Distinguishes missing App Group container from file write/read errors.
+- Regular home screen widget still requires matching authorized App Group entitlements; this release does not bypass signing restrictions.
+- Manual macos-15 workflow unchanged. Test while parked.

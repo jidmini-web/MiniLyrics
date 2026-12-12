@@ -20,6 +20,9 @@ struct ContentView: View {
     @AppStorage("showControlsV13") private var showControls = true
     var body: some View {
         GeometryReader { g in
+            if g.size.width > g.size.height {
+                landscapeView
+            } else {
             VStack(spacing: 12) {
                 HStack { VStack(alignment: .leading) { Text(m.title.isEmpty ? "MiniLyrics" : m.title).font(.headline); Text(m.artist).font(.caption).foregroundStyle(.secondary) }; Spacer(); Button { lyricSearch = true } label: { Image(systemName: "magnifyingglass").accessibilityLabel("가사 검색") }; Button { m.loadPlaylists(); library = true } label: { Image(systemName: "music.note.list") }; Button { settings = true } label: { Image(systemName: "gearshape") } }
                 Spacer()
@@ -60,6 +63,7 @@ struct ContentView: View {
                 HStack { Button(m.translating ? "번역 취소" : "발음·번역") { if m.translating { m.cancelTranslation() } else { m.translate() } }; Spacer(); Button("재번역") { m.translate(force: true) }.disabled(m.translating || m.lines.isEmpty) }.font(.caption)
                 HStack { Text(String(format: "%.1fs", m.position)); Spacer(); Button("실시간 현황") { Task { await m.beginActivity() } } }
             }.multilineTextAlignment(.center).padding().frame(maxWidth: .infinity,maxHeight: .infinity).background(.black).foregroundStyle(.white)
+            }
         }.onAppear { UIApplication.shared.isIdleTimerDisabled = keepAwake }.onChange(of: keepAwake) { _, value in UIApplication.shared.isIdleTimerDisabled = value }.onDisappear { UIApplication.shared.isIdleTimerDisabled = false }.preferredColorScheme(.dark).sheet(isPresented: $lyricSearch) { LyricSearchView().environmentObject(m) }.sheet(isPresented: $library) { NavigationStack { List { ForEach(m.playlists, id: \.persistentID) { list in VStack(alignment: .leading) { Text(list.name ?? "재생목록"); HStack { Button("전체 재생") { m.playPlaylist(list, shuffle: false); library = false }.buttonStyle(.borderless); Button("셔플") { m.playPlaylist(list, shuffle: true); library = false }.buttonStyle(.borderless) } } } }.navigationTitle("재생목록") } }.sheet(isPresented: $settings) {
             NavigationStack { Form {
                 Section("화면") { Toggle("전체 가사 자동 스크롤", isOn: $scrollLyrics); Toggle("자동 잠금 방지", isOn: $keepAwake); Toggle("재생 버튼 표시", isOn: $showControls); Slider(value: $originalSize, in: 18...64) { Text("원문 크기") }; Slider(value: $readingSize, in: 12...48) { Text("발음 크기") }; Slider(value: $translationSize, in: 12...48) { Text("번역 크기") } }
@@ -90,4 +94,64 @@ struct ContentView: View {
             }.navigationTitle("설정").toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { settings = false } } } }
         }
     }
+    private var landscapeView: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 12) {
+                Text(m.title.isEmpty ? "MiniLyrics" : m.title).font(.subheadline.bold()).lineLimit(1)
+                Text(m.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                Button { lyricSearch = true } label: { Image(systemName: "magnifyingglass").accessibilityLabel("가사 검색") }
+                Button { m.loadPlaylists(); library = true } label: { Image(systemName: "music.note.list").accessibilityLabel("재생목록") }
+                Button { settings = true } label: { Image(systemName: "gearshape").accessibilityLabel("설정") }
+            }.frame(minHeight: 32)
+            GeometryReader { area in
+                if !m.lines.isEmpty && (m.playing || m.unsynced) {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(spacing: 9) {
+                                ForEach(m.lines.indices, id: \.self) { i in
+                                    Button { if !m.unsynced { m.seekToLyric(i) } } label: {
+                                        VStack(spacing: 2) {
+                                            Text(m.lines[i].text).font(.system(size: originalSize, weight: .bold))
+                                            if !m.lines[i].reading.isEmpty { Text(m.lines[i].reading).font(.system(size: readingSize)).foregroundStyle(.cyan) }
+                                            if !m.lines[i].translation.isEmpty { Text(m.lines[i].translation).font(.system(size: translationSize)) }
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                    .opacity(m.unsynced || m.index == i ? 1 : 0.55)
+                                    .id(i)
+                                }
+                            }.padding(.vertical, 4)
+                            .padding(.bottom, max(0, area.size.height * 0.65))
+                        }
+                        .onAppear { if !m.unsynced, let i = m.index { proxy.scrollTo(i, anchor: .top) } }
+                        .onChange(of: m.index) { _, i in
+                            if !m.unsynced, let i { withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(i, anchor: .top) } }
+                        }
+                        .onChange(of: m.trackRevision) { _, _ in proxy.scrollTo(0, anchor: .top) }
+                    }
+                } else if m.playing {
+                    Text(m.status).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else { Color.clear }
+            }
+            HStack(spacing: 12) {
+                if showControls {
+                    Button { m.previous() } label: { Image(systemName: "backward.end.fill").frame(width: 44, height: 44).accessibilityLabel("이전 곡") }
+                    Button { m.togglePlayback() } label: { Image(systemName: m.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44).accessibilityLabel(m.playing ? "일시정지" : "재생") }
+                    Button { m.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44).accessibilityLabel("다음 곡") }
+                }
+                Spacer(minLength: 4)
+                if m.translating { Button("번역 취소") { m.cancelTranslation() } }
+                else { Button("발음·번역") { m.translate() } }
+                Button("재번역") { m.translate(force: true) }.disabled(m.translating || m.lines.isEmpty)
+                Button("실시간 현황") { Task { await m.beginActivity() } }
+            }.font(.caption).frame(minHeight: 44)
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 8).padding(.vertical, 2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(.white).background(.black)
+    }
+
 }
