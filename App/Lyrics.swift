@@ -5,6 +5,18 @@ struct LyricLine: Codable, Identifiable {
     var reading: String = ""
     var translation: String = ""
     var id: Double { time }
+    // Korean-only lines need neither pronunciation nor translation. Mixed scripts remain eligible.
+    var needsTranslation: Bool {
+        let letters = text.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+        guard !letters.isEmpty else { return false }
+        return !letters.allSatisfy { scalar in
+            let n = scalar.value
+            return (0xAC00...0xD7A3).contains(n) || (0x1100...0x11FF).contains(n) || (0x3130...0x318F).contains(n) || (0xA960...0xA97F).contains(n) || (0xD7B0...0xD7FF).contains(n)
+        }
+    }
+    var displayReading: String { needsTranslation && reading != text ? reading : "" }
+    var displayTranslation: String { needsTranslation && translation != text ? translation : "" }
+    var translationComplete: Bool { !needsTranslation || (!reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
 }
 enum Lyrics {
     static func parse(_ raw: String) -> [LyricLine] {

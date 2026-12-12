@@ -49,8 +49,8 @@ import UIKit
         save(); if autoTranslate { translate() }; publish(); return true
     }
 
-    var savedKeys: [String] { UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("lyrics:") }.sorted() }
-    func deleteSaved(_ key: String) { UserDefaults.standard.removeObject(forKey: key); objectWillChange.send() }
+    var savedKeys: [String] { UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("lyrics:") || $0.hasPrefix("lyricsID:") }.sorted() }
+    func deleteSaved(_ key: String) { for prefix in ["", "unsynced:", "offset:", "label:"] { UserDefaults.standard.removeObject(forKey: prefix + key) }; objectWillChange.send() }
     @Published var status = "Apple Music을 재생하거나 직접 검색하세요."
     @Published var playing = false
     @Published var manual = false
@@ -65,21 +65,26 @@ import UIKit
     func saveAPIKey() { translationStatus = APIKey.save(apiKey.trimmingCharacters(in: .whitespacesAndNewlines)) ? "API 키 저장 완료" : "API 키 저장 실패" }
     func translate(force: Bool = false) {
         guard !lines.isEmpty else { return }
+        guard !translating else { return }
+        let indices = lines.indices.filter { lines[$0].needsTranslation && (force || !lines[$0].translationComplete) }
+        guard !indices.isEmpty else { translationStatus = lines.contains(where: { $0.needsTranslation }) ? "저장된 발음·번역 사용" : "한국어 가사 · 원문 표시"; return }
         guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { translationStatus = "설정에서 Gemini API 키를 입력하세요."; return }
-        let indices = lines.indices.filter { !lines[$0].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (force || lines[$0].reading.isEmpty || lines[$0].translation.isEmpty) }
-        guard !indices.isEmpty else { return }
         cancelTranslation()
         let id = translationID, key = cacheKey, snapshot = lines, selected = indices.map { lines[$0] }, secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines), model = geminiModel
         translating = true; translationStatus = "발음·번역 생성 중 (\(selected.count)줄)"
         translationTask = Task {
             defer { if translationID == id { translating = false; translationTask = nil } }
             do {
-                let rows = try await Translation.generate(selected, key: secret, model: model)
-                guard !Task.isCancelled, translationID == id, cacheKey == key, lines.count == snapshot.count, zip(lines, snapshot).allSatisfy({ $0.0.text == $0.1.text && $0.0.time == $0.1.time }) else { return }
-                for row in rows {
-                    let i = indices[row.id]
-                    if force || lines[i].reading.isEmpty { lines[i].reading = row.reading }
-                    if force || lines[i].translation.isEmpty { lines[i].translation = row.translation }
+                for start in stride(from: 0, to: selected.count, by: 24) {
+                    let end = min(start + 24, selected.count)
+                    let rows = try await Translation.generate(Array(selected[start..<end]), key: secret, model: model)
+                    guard !Task.isCancelled, translationID == id, cacheKey == key, lines.count == snapshot.count, zip(lines, snapshot).allSatisfy({ $0.0.text == $0.1.text && $0.0.time == $0.1.time }) else { return }
+                    for row in rows {
+                        let i = indices[start + row.id]
+                        if force || lines[i].reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lines[i].reading = row.reading }
+                        if force || lines[i].translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lines[i].translation = row.translation }
+                    }
+                    save(); publish()
                 }
                 save(); translationStatus = "발음·번역 생성 및 저장 완료"; publish()
             } catch { if translationID == id && !Task.isCancelled { translationStatus = error.localizedDescription } }
@@ -91,6 +96,7 @@ import UIKit
     private var stateObserver: NSObjectProtocol?
     private var searchTask: Task<Void, Never>?
     private var trackIdentity: String?
+    private var stableSongID: String?
     private var wasManual = false
     @Published private(set) var trackRevision = UUID()
     private var activity: Activity<LyricsActivity>?
@@ -106,7 +112,10 @@ import UIKit
     private var lastKey = ""
     private var requestID = UUID()
     var current: LyricLine? { index.flatMap { lines.indices.contains($0) ? lines[$0] : nil } }
-    var cacheKey: String { "lyrics:" + artist + ":" + title }
+    var legacyKey: String { "lyrics:" + artist + ":" + title }
+    var cacheKey: String { !manual ? (stableSongID.map { "lyricsID:" + $0 } ?? legacyKey) : legacyKey }
+    private func savedLabel(_ key: String) -> String { UserDefaults.standard.string(forKey: "label:" + key) ?? key }
+    func labelForSaved(_ key: String) -> String { key.hasPrefix("lyricsID:") ? savedLabel(key) : String(key.dropFirst(7)) }
     func start() {
         guard timer == nil else { return }
         player.beginGeneratingPlaybackNotifications()
@@ -128,14 +137,17 @@ import UIKit
                 let identity = "\(item.persistentID)|\(item.playbackStoreID)|\(name)|\(a)|\(item.albumTitle ?? "")"
                 if trackIdentity != identity || title != name || artist != a {
                     searchTask?.cancel(); cancelTranslation(); requestID = UUID()
-                    trackIdentity = identity; title = name; artist = a
+                    trackIdentity = identity
+                    let storeID = item.playbackStoreID
+                    stableSongID = !storeID.isEmpty && storeID != "0" ? "store:" + storeID : (item.persistentID != 0 ? "local:" + String(item.persistentID) : nil)
+                    title = name; artist = a
                     lines = []; unsynced = false; stamped = []; index = nil; position = 0; trackRevision = UUID()
                     status = "새 곡 가사 검색 중…"
                     searchTask = Task { await search() }
                 }
             } else if trackIdentity != nil && player.playbackState == .stopped {
                 searchTask?.cancel(); cancelTranslation(); requestID = UUID()
-                trackIdentity = nil; title = ""; artist = ""; lines = []; unsynced = false; stamped = []; index = nil; position = 0
+                trackIdentity = nil; stableSongID = nil; title = ""; artist = ""; lines = []; unsynced = false; stamped = []; index = nil; position = 0
                 trackRevision = UUID(); status = "재생 중인 곡 없음"
             }
             let p = player.currentPlaybackTime
@@ -149,15 +161,30 @@ import UIKit
     func search() async {
         guard !Task.isCancelled else { return }; cancelTranslation(); let id = UUID(); requestID = id
         let key = cacheKey
-        loadingOffset = true; offset = UserDefaults.standard.double(forKey: "offset:" + key); loadingOffset = false
-        if let data = UserDefaults.standard.data(forKey: key), let saved = try? JSONDecoder().decode([LyricLine].self, from: data) { lines = saved; unsynced = UserDefaults.standard.bool(forKey: "unsynced:" + key); stamped = []; status = unsynced ? "일반 가사: 터치 싱크 제작 필요" : "저장된 가사"; if autoTranslate { translate() }; return }
+        let defaults = UserDefaults.standard
+        let source = defaults.data(forKey: key) != nil ? key : legacyKey
+        loadingOffset = true; offset = defaults.double(forKey: "offset:" + source); loadingOffset = false
+        if let data = defaults.data(forKey: source), let saved = try? JSONDecoder().decode([LyricLine].self, from: data), !saved.isEmpty {
+            lines = saved; unsynced = defaults.bool(forKey: "unsynced:" + source); stamped = []
+            status = unsynced ? "일반 가사: 터치 싱크 제작 필요" : "저장된 가사"
+            if source != key { save(); defaults.set(offset, forKey: "offset:" + key) }
+            if autoTranslate { translate() }; publish(); return
+        }
         do {
             let result = try await Lyrics.fetch(title: title, artist: artist)
             guard !Task.isCancelled, requestID == id, cacheKey == key else { return }
             unsynced = false; lines = result; status = result.isEmpty ? "싱크 가사 없음" : "가사 검색 완료"; if !result.isEmpty { save(); if autoTranslate { translate() } }
         } catch { if !Task.isCancelled && requestID == id { status = "자동 검색 실패: 가사 검색에서 직접 선택하세요." } }
     }
-    func save() { UserDefaults.standard.set(unsynced, forKey: "unsynced:" + cacheKey); if let data = try? JSONEncoder().encode(lines) { UserDefaults.standard.set(data, forKey: cacheKey) } }
+    func save() {
+        guard !title.isEmpty, !lines.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        if let data = try? JSONEncoder().encode(lines) {
+            defaults.set(data, forKey: cacheKey)
+            defaults.set(unsynced, forKey: "unsynced:" + cacheKey)
+            defaults.set(artist + " · " + title, forKey: "label:" + cacheKey)
+        }
+    }
     func importLRC(_ raw: String) { cancelTranslation(); requestID = UUID(); unsynced = false; stamped = []; lines = Lyrics.parse(raw); index = nil; save(); status = "\(lines.count)줄 저장"; if autoTranslate { translate() } }
     func beginActivity() async {
         guard !activityStarting else { return }
@@ -187,7 +214,7 @@ import UIKit
     }
     func state() -> LyricsActivity.ContentState {
         let next = index.map { $0 + 1 } ?? 0
-        return .init(title: title, artist: artist, line: playing ? (current?.text ?? "…") : "", reading: playing ? (current?.reading ?? "") : "", translation: playing ? (current?.translation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
+        return .init(title: title, artist: artist, line: playing ? (current?.text ?? "…") : "", reading: playing ? (current?.displayReading ?? "") : "", translation: playing ? (current?.displayTranslation ?? "") : "", next: lines.indices.contains(next) ? lines[next].text : "")
     }
     private var lastSnapshot: WidgetSnapshot?
     private var lastWidgetReload = Date.distantPast
@@ -202,7 +229,7 @@ import UIKit
             var future: [WidgetFrame] = []
             if playing && !unsynced {
                 for line in lines where line.time - offset > position && line.time - offset - position <= 180 {
-                    future.append(.init(date: now.addingTimeInterval(line.time - offset - position), snapshot: .init(title: title, line: line.text, reading: line.reading, translation: line.translation)))
+                    future.append(.init(date: now.addingTimeInterval(line.time - offset - position), snapshot: .init(title: title, line: line.text, reading: line.displayReading, translation: line.displayTranslation)))
                     if future.count >= 40 { break }
                 }
             }

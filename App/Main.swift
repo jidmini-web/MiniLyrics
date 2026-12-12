@@ -28,7 +28,7 @@ struct ContentView: View {
                 Spacer()
                 if m.unsynced && !m.lines.isEmpty {
                     Text("일반 가사 · 싱크 미설정").font(.caption).foregroundStyle(.orange)
-                    ScrollView { VStack(spacing: 18) { ForEach(m.lines.indices, id: \.self) { i in VStack { Text(m.lines[i].text).font(.system(size: originalSize)); Text(m.lines[i].reading).foregroundStyle(.cyan); Text(m.lines[i].translation) } } } }
+                    ScrollView { VStack(spacing: 18) { ForEach(m.lines.indices, id: \.self) { i in VStack { Text(m.lines[i].text).font(.system(size: originalSize)); if !m.lines[i].displayReading.isEmpty { Text(m.lines[i].displayReading).foregroundStyle(.cyan) }; if !m.lines[i].displayTranslation.isEmpty { Text(m.lines[i].displayTranslation) } } } } }
                 } else if m.playing {
                     if scrollLyrics && !m.lines.isEmpty {
                         ScrollViewReader { proxy in
@@ -38,8 +38,8 @@ struct ContentView: View {
                                         Button { m.seekToLyric(i) } label: {
                                         VStack(spacing: 5) {
                                             Text(m.lines[i].text).font(.system(size: originalSize, weight: .bold))
-                                            Text(m.lines[i].reading).font(.system(size: readingSize)).foregroundStyle(.cyan)
-                                            Text(m.lines[i].translation).font(.system(size: translationSize))
+                                            if !m.lines[i].displayReading.isEmpty { Text(m.lines[i].displayReading).font(.system(size: readingSize)).foregroundStyle(.cyan) }
+                                            if !m.lines[i].displayTranslation.isEmpty { Text(m.lines[i].displayTranslation).font(.system(size: translationSize)) }
                                         }.frame(maxWidth: .infinity).contentShape(Rectangle())
                                         }.buttonStyle(.plain).opacity(m.index == i ? 1 : 0.28).id(i)
                                         .accessibilityHint("이 가사의 재생 위치로 이동")
@@ -51,8 +51,8 @@ struct ContentView: View {
                         }
                     } else {
                     Text(m.current?.text ?? "…").font(.system(size: g.size.width > g.size.height ? originalSize * 1.2 : originalSize, weight: .bold))
-                    Text(m.current?.reading ?? "").font(.system(size: readingSize)).foregroundStyle(.cyan)
-                    Text(m.current?.translation ?? "").font(.system(size: translationSize)).foregroundStyle(.white)
+                    if let line = m.current, !line.displayReading.isEmpty { Text(line.displayReading).font(.system(size: readingSize)).foregroundStyle(.cyan) }
+                    if let line = m.current, !line.displayTranslation.isEmpty { Text(line.displayTranslation).font(.system(size: translationSize)).foregroundStyle(.white) }
                     }
 
                 } else { Color.clear.frame(height: 1) }
@@ -81,7 +81,7 @@ struct ContentView: View {
                 Section("싱크 보정") { Stepper(String(format: "%+.2f초", m.offset), value: $m.offset, in: -10...10, step: 0.25) }
                 Section("LRC 직접 등록: 원문 | 발음 | 번역") { TextEditor(text: $raw).frame(minHeight: 120); Button("등록 및 저장") { m.importLRC(raw) }; Button("일반 가사 가져오기") { m.importPlain(raw) } }
                 Section("터치 싱크 제작") { Text(String(format: "현재 %.2f초", m.position)); ForEach(m.lines.indices, id: \.self) { i in Button { m.stamp(i) } label: { HStack { Text(m.lines[i].text); Spacer(); Text(String(format: "%.2f", m.lines[i].time)) } } }; Button("싱크 저장") { m.saveTiming() } }
-                Section("저장된 가사 관리") { ForEach(m.savedKeys, id: \.self) { key in HStack { Text(String(key.dropFirst(7))); Spacer(); Button(role: .destructive) { m.deleteSaved(key) } label: { Image(systemName: "trash") }.buttonStyle(.borderless) } } }
+                Section("저장된 가사 관리 (\(m.savedKeys.count)개)") { ForEach(m.savedKeys, id: \.self) { key in HStack { Text(m.labelForSaved(key)); Spacer(); Button(role: .destructive) { m.deleteSaved(key) } label: { Image(systemName: "trash") }.buttonStyle(.borderless) } } }
                 Section("발음 / 번역 편집") { ForEach(m.lines.indices, id: \.self) { i in VStack(alignment: .leading) { Text(m.lines[i].text); TextField("한글 발음", text: $m.lines[i].reading); TextField("한국어 번역", text: $m.lines[i].translation) } }; Button("편집 저장") { m.save() } }
                 Section("위젯 / 잠금화면 진단") {
                     Toggle("실시간 현황 자동 시작", isOn: $m.autoActivity)
@@ -113,8 +113,8 @@ struct ContentView: View {
                                     Button { if !m.unsynced { m.seekToLyric(i) } } label: {
                                         VStack(spacing: 2) {
                                             Text(m.lines[i].text).font(.system(size: originalSize, weight: .bold))
-                                            if !m.lines[i].reading.isEmpty { Text(m.lines[i].reading).font(.system(size: readingSize)).foregroundStyle(.cyan) }
-                                            if !m.lines[i].translation.isEmpty { Text(m.lines[i].translation).font(.system(size: translationSize)) }
+                                            if !m.lines[i].displayReading.isEmpty { Text(m.lines[i].displayReading).font(.system(size: readingSize)).foregroundStyle(.cyan) }
+                                            if !m.lines[i].displayTranslation.isEmpty { Text(m.lines[i].displayTranslation).font(.system(size: translationSize)) }
                                         }
                                         .frame(maxWidth: .infinity)
                                         .contentShape(Rectangle())
