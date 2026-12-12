@@ -12,12 +12,50 @@ import UIKit
     private var stamped: Set<Int> = []
     @Published var index: Int? = nil
     @Published var position: Double = 0
-    @Published var offset: Double = 0 { didSet { if !loadingOffset { UserDefaults.standard.set(offset, forKey: "offset:" + cacheKey) } } }
+    @Published var offset: Double = 0 { didSet { if !loadingOffset { UserDefaults.standard.set(offset, forKey: "offset:" + cacheKey); LyricBackup.shared.autoSave(cacheKey) } } }
     private var loadingOffset = false
     @Published var playlists: [MPMediaPlaylist] = []
+    @Published var librarySongs: [MPMediaItem] = []
+    @Published var libraryStatus = ""
     @Published var activePlaylist: MPMediaPlaylist?
-    func loadPlaylists() { playlists = MPMediaQuery.playlists().collections?.compactMap { $0 as? MPMediaPlaylist } ?? [] }
-    func playPlaylist(_ list: MPMediaPlaylist, shuffle: Bool) { guard !list.items.isEmpty else { return }; manual = false; activePlaylist = list; player.setQueue(with: MPMediaItemCollection(items: list.items)); player.shuffleMode = shuffle ? .songs : .off; player.play() }
+    func loadPlaylists() {
+        let authorization = MPMediaLibrary.authorizationStatus()
+        if authorization == .notDetermined {
+            libraryStatus = "음악 보관함 접근 허용 대기 중…"
+            MPMediaLibrary.requestAuthorization { [weak self] _ in
+                Task { @MainActor in self?.loadPlaylists() }
+            }
+            return
+        }
+        guard authorization == .authorized else {
+            playlists = []; librarySongs = []
+            libraryStatus = "아이폰 설정에서 미디어 및 Apple Music 접근을 허용하세요."
+            return
+        }
+        playlists = MPMediaQuery.playlists().collections?.compactMap { $0 as? MPMediaPlaylist } ?? []
+        librarySongs = MPMediaQuery.songs().items ?? []
+        libraryStatus = librarySongs.isEmpty ? "보관함에서 조회된 노래가 없습니다." : ""
+    }
+    @discardableResult
+    func playSongs(_ items: [MPMediaItem], shuffle: Bool, startingAt item: MPMediaItem? = nil, playlist: MPMediaPlaylist? = nil) -> Bool {
+        guard !items.isEmpty else { return false }
+        manual = false; activePlaylist = playlist
+        let collection = MPMediaItemCollection(items: items)
+        if let item {
+            let descriptor = MPMusicPlayerMediaItemQueueDescriptor(itemCollection: collection)
+            descriptor.startItem = item
+            player.setQueue(with: descriptor)
+        } else {
+            player.setQueue(with: collection)
+        }
+        player.shuffleMode = shuffle ? .songs : .off
+        player.play()
+        return true
+    }
+    @discardableResult
+    func playPlaylist(_ list: MPMediaPlaylist, shuffle: Bool) -> Bool {
+        playSongs(list.items, shuffle: shuffle, playlist: list)
+    }
     func togglePlayback() { if manual { playing.toggle() } else if player.playbackState == .playing { player.pause() } else { player.play() }; tick() }
     func previous() { if !manual { player.skipToPreviousItem(); tick() } }
     func next() { if !manual { player.skipToNextItem(); tick() } }
@@ -39,7 +77,7 @@ import UIKit
     }
     func stamp(_ i: Int) { guard lines.indices.contains(i) else { return }; lines[i].time = max(0, position + offset); stamped.insert(i) }
     func saveTiming() { if unsynced && stamped.count != lines.count { status = "모든 가사 줄의 싱크를 지정하세요 (\(stamped.count)/\(lines.count))"; return }; unsynced = false; cancelTranslation(); lines.sort { $0.time < $1.time }; save(); if autoTranslate { translate() } }
-    func importPlain(_ text: String) { cancelTranslation(); requestID = UUID(); unsynced = true; stamped = []; index = nil; lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { LyricLine(time: 0, text: $0) }; status = "일반 가사: 터치 싱크 제작 필요"; save(); if autoTranslate { translate() } }
+    func importPlain(_ text: String) { searchTask?.cancel(); cancelTranslation(); requestID = UUID(); unsynced = true; stamped = []; index = nil; lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { LyricLine(time: 0, text: $0) }; status = "일반 가사: 터치 싱크 제작 필요"; save(); if autoTranslate { translate() } }
     func selectCandidate(_ candidate: LyricCandidate, for key: String, revision: UUID) -> Bool {
         guard cacheKey == key, trackRevision == revision else { return false }
         searchTask?.cancel(); cancelTranslation(); requestID = UUID(); stamped = []; index = nil
@@ -183,6 +221,7 @@ import UIKit
             defaults.set(data, forKey: cacheKey)
             defaults.set(unsynced, forKey: "unsynced:" + cacheKey)
             defaults.set(artist + " · " + title, forKey: "label:" + cacheKey)
+            LyricBackup.shared.autoSave(cacheKey)
         }
     }
     func importLRC(_ raw: String) { cancelTranslation(); requestID = UUID(); unsynced = false; stamped = []; lines = Lyrics.parse(raw); index = nil; save(); status = "\(lines.count)줄 저장"; if autoTranslate { translate() } }

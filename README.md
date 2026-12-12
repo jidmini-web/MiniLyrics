@@ -54,3 +54,9 @@ Swift 문법 검사만 수행. Xcode 타입 검사/빌드, 실제 기기, Gemini
 ## v1.9.1
 - Fix WidgetConfiguration opaque return type mismatch by requiring iOS 18 and using one configuration return type.
 - Landscape layout and translation engine unchanged. Xcode build not verified locally.
+
+## v2.1
+- 재생목록 닫기 버튼, 상세 목록 뒤로 가기 및 닫기. 닫기만 하면 기존 재생 상태와 큐를 변경하지 않음.
+- 시스템 미디어 보관함 전체 노래 조회, 곡 수, 제목/가수 검색, 전체 재생 및 셔플.
+- 플레이리스트 상세 곡 선택. 개별 곡 선택은 해당 전체 목록을 큐로 구성하고 선택 곡부터 순차 재생하도록 요청.
+- v2.0 가사 저장/언어별 표시 코드와 가로 모드 유지. 클라우드 보관함 조회 범위와 큐 동작은 실기기 확인 필요.

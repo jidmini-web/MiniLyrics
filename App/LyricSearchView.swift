@@ -2,6 +2,8 @@ import SwiftUI
 struct LyricSearchView: View {
     @EnvironmentObject private var m: Model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var pasted = ""
     @State private var title = ""
     @State private var artist = ""
     @State private var results: [LyricCandidate] = []
@@ -23,6 +25,16 @@ struct LyricSearchView: View {
                     if busy { ProgressView() }
                     if !message.isEmpty { Text(message).font(.caption) }
                 }
+                Section("외부 가사 검색 / 가져오기") {
+                    Button("Google에서 가사 검색") { externalSearch("www.google.com", "/search", "q", "lyrics 歌詞 가사") }
+                    Button("Google에서 일본 가사 사이트 검색") { externalSearch("www.google.com", "/search", "q", "歌詞 site:uta-net.com") }
+                    Text("외부 페이지에서 가사를 복사해 아래에 붙여넣으세요. 자동 추출은 지원하지 않습니다.").font(.caption)
+                    TextEditor(text: $pasted).frame(minHeight: 120)
+                    Button("일반 가사로 적용") {
+                        guard key == m.cacheKey, revision == m.trackRevision else { message = "재생 곡이 변경되었습니다. 다시 검색하세요."; return }
+                        m.importPlain(pasted); dismiss()
+                    }.disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || m.title.isEmpty)
+                }
                 Section("검색 결과 · \(results.count)개") {
                     ForEach(results) { item in
                         Button { selected = item } label: {
@@ -43,6 +55,11 @@ struct LyricSearchView: View {
                 }
             }
         }.onAppear { title = m.title; artist = m.artist; key = m.cacheKey; revision = m.trackRevision; if !title.isEmpty { run() } }.onDisappear { task?.cancel() }
+    }
+    private func externalSearch(_ host: String, _ path: String, _ parameter: String, _ suffix: String) {
+        var parts = URLComponents(); parts.scheme = "https"; parts.host = host; parts.path = path
+        parts.queryItems = [.init(name: parameter, value: title + " " + artist + " " + suffix)]
+        if let url = parts.url { openURL(url) }
     }
     private func run() {
         task?.cancel(); let token = UUID(); generation = token; key = m.cacheKey; revision = m.trackRevision
