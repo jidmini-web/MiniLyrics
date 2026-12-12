@@ -49,3 +49,8 @@ Swift 문법 검사만 수행. Xcode 타입 검사/빌드, 실제 기기, Gemini
 - Distinguishes missing App Group container from file write/read errors.
 - Regular home screen widget still requires matching authorized App Group entitlements; this release does not bypass signing restrictions.
 - Manual macos-15 workflow unchanged. Test while parked.
+
+
+## v1.9.1
+- Fix WidgetConfiguration opaque return type mismatch by requiring iOS 18 and using one configuration return type.
+- Landscape layout and translation engine unchanged. Xcode build not verified locally.

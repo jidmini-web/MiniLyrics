@@ -3,11 +3,7 @@ import SwiftUI
 import ActivityKit
 struct LyricsWidget: Widget {
     var body: some WidgetConfiguration {
-        if #available(iOS 18.0, *) {
-            configuration.supplementalActivityFamilies([.small])
-        } else {
-            configuration
-        }
+        configuration.supplementalActivityFamilies([.small])
     }
     private var configuration: some WidgetConfiguration {
         ActivityConfiguration(for: LyricsActivity.self) { context in
