@@ -75,7 +75,7 @@ import UIKit
         index = lines.lastIndex { $0.time <= position + offset + 0.0001 }
         publish()
     }
-    func stamp(_ i: Int) { guard lines.indices.contains(i) else { return }; lines[i].time = max(0, position + offset); stamped.insert(i) }
+    func stamp(_ i: Int) { guard lines.indices.contains(i) else { return }; let now = manual ? position : player.currentPlaybackTime; guard now.isFinite else { return }; lines[i].time = max(0, now + offset); stamped.insert(i) }
     func saveTiming() { if unsynced && stamped.count != lines.count { status = "모든 가사 줄의 싱크를 지정하세요 (\(stamped.count)/\(lines.count))"; return }; unsynced = false; cancelTranslation(); lines.sort { $0.time < $1.time }; save(); if autoTranslate { translate() } }
     func importPlain(_ text: String) { searchTask?.cancel(); cancelTranslation(); requestID = UUID(); unsynced = true; stamped = []; index = nil; lines = text.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { LyricLine(time: 0, text: $0) }; status = "일반 가사: 터치 싱크 제작 필요"; save(); if autoTranslate { translate() } }
     func selectCandidate(_ candidate: LyricCandidate, for key: String, revision: UUID) -> Bool {
@@ -112,20 +112,39 @@ import UIKit
         translating = true; translationStatus = "발음·번역 생성 중 (\(selected.count)줄)"
         translationTask = Task {
             defer { if translationID == id { translating = false; translationTask = nil } }
-            do {
-                for start in stride(from: 0, to: selected.count, by: 24) {
-                    let end = min(start + 24, selected.count)
-                    let rows = try await Translation.generate(Array(selected[start..<end]), key: secret, model: model)
-                    guard !Task.isCancelled, translationID == id, cacheKey == key, lines.count == snapshot.count, zip(lines, snapshot).allSatisfy({ $0.0.text == $0.1.text && $0.0.time == $0.1.time }) else { return }
-                    for row in rows {
-                        let i = indices[start + row.id]
-                        if force || lines[i].reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lines[i].reading = row.reading }
-                        if force || lines[i].translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lines[i].translation = row.translation }
+            var pending = Array(selected.indices)
+            var completed = Set<Int>()
+            var lastError = "응답 누락"
+            for pass in 0..<3 {
+                if pending.isEmpty { break }
+                let batchSize = pass == 0 ? 12 : 6
+                let batches = stride(from: 0, to: pending.count, by: batchSize).map { Array(pending[$0..<min($0 + batchSize, pending.count)]) }
+                for batch in batches {
+                    guard !Task.isCancelled, translationID == id, cacheKey == key else { return }
+                    translationStatus = "발음·번역 \(completed.count)/\(selected.count)줄 · \(pass == 0 ? "생성 중" : "누락 재시도")"
+                    do {
+                        let rows = try await Translation.generate(batch.map { selected[$0] }, key: secret, model: model)
+                        guard !Task.isCancelled, translationID == id, cacheKey == key, lines.count == snapshot.count, zip(lines, snapshot).allSatisfy({ $0.0.text == $0.1.text }) else { return }
+                        for row in rows where batch.indices.contains(row.id) {
+                            let j = batch[row.id], i = indices[j]
+                            if force || lines[i].reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lines[i].reading = row.reading }
+                            if force || lines[i].translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lines[i].translation = row.translation }
+                            if lines[i].translationComplete { completed.insert(j) }
+                        }
+                        save(); publish()
+                    } catch {
+                        guard !Task.isCancelled, translationID == id else { return }
+                        lastError = error.localizedDescription
+                        if lastError.contains("HTTP 429") || lastError.contains("HTTP 401") || lastError.contains("HTTP 403") || lastError.contains("HTTP 400") || lastError.contains("HTTP 404") {
+                            translationStatus = "\(completed.count)/\(selected.count)줄 완료 · \(lastError)"; return
+                        }
                     }
-                    save(); publish()
                 }
-                save(); translationStatus = "발음·번역 생성 및 저장 완료"; publish()
-            } catch { if translationID == id && !Task.isCancelled { translationStatus = error.localizedDescription } }
+                pending = pending.filter { !completed.contains($0) }
+            }
+            guard !Task.isCancelled, translationID == id, cacheKey == key else { return }
+            translationStatus = pending.isEmpty ? "발음·번역 완료 (\(completed.count)/\(selected.count)줄)" : "\(completed.count)/\(selected.count)줄 완료 · \(pending.count)줄 미완료 (\(lastError))"
+            publish()
         }
     }
     private let player = MPMusicPlayerController.systemMusicPlayer

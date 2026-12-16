@@ -7,7 +7,7 @@ enum Translation {
         let candidates: [Candidate]?
     }
     static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        for delay in [2, 5, 10] {
+        for delay in [1, 3] {
             try Task.checkCancellation()
             let result = try await URLSession.shared.data(for: request)
             guard let http = result.1 as? HTTPURLResponse, [500, 502, 503, 504].contains(http.statusCode) else { return result }
@@ -31,7 +31,7 @@ enum Translation {
             """
             let schema: [String: Any] = ["type":"ARRAY", "items":["type":"OBJECT", "properties":["id":["type":"INTEGER"], "reading":["type":"STRING"], "translation":["type":"STRING"]], "required":["id","reading","translation"]]]
             let body: [String: Any] = ["contents":[["parts":[["text":prompt]]]], "generationConfig":["responseMimeType":"application/json", "responseSchema":schema]]
-            var request = URLRequest(url: url); request.httpMethod = "POST"; request.timeoutInterval = 90
+            var request = URLRequest(url: url); request.httpMethod = "POST"; request.timeoutInterval = 30
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -40,8 +40,10 @@ enum Translation {
             let envelope = try JSONDecoder().decode(Envelope.self, from: data)
             let raw = envelope.candidates?.first?.content?.parts?.compactMap(\.text).joined() ?? ""
             let rows = try JSONDecoder().decode([Row].self, from: Data(raw.utf8))
-            guard rows.count == end-start, Set(rows.map(\.id)) == Set(start..<end), rows.allSatisfy({ !lines[$0.id].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? !$0.reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : true }) else { throw NSError(domain: "Translation", code: 3, userInfo: [NSLocalizedDescriptionKey: "번역 줄 번호 또는 내용 불일치. 다시 시도하세요."]) }
-            output += rows
+            var seen = Set<Int>()
+            output += rows.filter { row in
+                (start..<end).contains(row.id) && !row.reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !row.translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && seen.insert(row.id).inserted
+            }
         }
         return output
     }
