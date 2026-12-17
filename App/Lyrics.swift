@@ -19,6 +19,10 @@ struct LyricLine: Codable, Identifiable {
     var translationComplete: Bool { !needsTranslation || (!reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
 }
 enum Lyrics {
+    static func fileOffset(_ raw: String) -> Double {
+        guard let regex = try? NSRegularExpression(pattern: #"(?i)\[offset:\s*([+-]?\d+)\s*\]"#), let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)), let range = Range(match.range(at: 1), in: raw), let value = Double(raw[range]), value.isFinite else { return 0 }
+        return value / 1000
+    }
     static func parse(_ raw: String) -> [LyricLine] {
         let regex = try! NSRegularExpression(pattern: #"\[(\d+):(\d+(?:\.\d+)?)\]"#)
         return raw.components(separatedBy: .newlines).flatMap { row -> [LyricLine] in

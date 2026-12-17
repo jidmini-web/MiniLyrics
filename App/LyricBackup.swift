@@ -74,6 +74,22 @@ struct LyricBackupRecord: Codable {
         }; status = "\(count)곡 백업 완료" }
         catch { status = "백업 실패: \(error.localizedDescription)" }
     }
+    func match(key: String, legacy: String, label: String) -> LyricBackupRecord? {
+        return try? withFolder { folder -> LyricBackupRecord? in
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            for file in files where file.lastPathComponent.hasSuffix(".minilyrics.json") {
+                guard let data = try? Data(contentsOf: file), let entry = try? JSONDecoder().decode(LyricBackupRecord.self, from: data), !entry.lines.isEmpty else { continue }
+                if entry.key == key || entry.key == legacy { return entry }
+            }
+            let names = [label, label.replacingOccurrences(of: " · ", with: " - ")]
+            let matches = files.filter { $0.pathExtension.lowercased() == "lrc" && names.contains($0.deletingPathExtension().lastPathComponent) }
+            if matches.count == 1, let text = try? String(contentsOf: matches[0], encoding: .utf8) {
+                let lines = Lyrics.parse(text)
+                if !lines.isEmpty { return .init(key: key, label: label, lines: lines, unsynced: false, offset: Lyrics.fileOffset(text)) }
+            }
+            return nil
+        }
+    }
     func restore() {
         do { let count = try withFolder { folder in
             var count = 0

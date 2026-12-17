@@ -169,12 +169,20 @@ struct SavedLyricsView: View {
     @EnvironmentObject var m: Model
     @State private var query = ""
     @State private var pendingDelete: String?
+    @State private var pendingApply: String?
+    @State private var applyMessage = ""
+    @State private var applyRevision: UUID?
     var body: some View {
         List {
             ForEach(m.savedKeys.filter { query.isEmpty || m.labelForSaved($0).localizedCaseInsensitiveContains(query) }, id: \.self) { key in
-                HStack { Text(m.labelForSaved(key)); Spacer(); Button(role: .destructive) { pendingDelete = key } label: { Image(systemName: "trash") }.buttonStyle(.borderless) }
+                HStack { Text(m.labelForSaved(key)); Spacer(); Button("불러오기") { pendingApply = key; applyRevision = m.trackRevision }.buttonStyle(.borderless).disabled(m.title.isEmpty); Button(role: .destructive) { pendingDelete = key } label: { Image(systemName: "trash") }.buttonStyle(.borderless) }
             }
         }.navigationTitle("저장된 가사").searchable(text: $query)
+        .confirmationDialog("현재 곡의 가사를 교체할까요?", isPresented: Binding(get: { pendingApply != nil }, set: { if !$0 { pendingApply = nil } }), titleVisibility: .visible) {
+            Button("현재 곡에 적용") { if let key = pendingApply, applyRevision == m.trackRevision, m.applySaved(key) { applyMessage = "가사 적용 완료" } else { applyMessage = "가사 적용 실패 또는 재생 곡 변경" }; pendingApply = nil }
+            Button("취소", role: .cancel) { pendingApply = nil }
+        }
+        .alert("가사 불러오기", isPresented: Binding(get: { !applyMessage.isEmpty }, set: { if !$0 { applyMessage = "" } })) { Button("확인") { applyMessage = "" } } message: { Text(applyMessage) }
         .alert("가사를 삭제할까요?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
             Button("삭제", role: .destructive) { if let key = pendingDelete { m.deleteSaved(key) }; pendingDelete = nil }
             Button("취소", role: .cancel) { pendingDelete = nil }

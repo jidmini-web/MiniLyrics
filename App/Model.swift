@@ -227,6 +227,9 @@ import UIKit
             if source != key { save(); defaults.set(offset, forKey: "offset:" + key) }
             if autoTranslate { translate() }; publish(); return
         }
+        if let entry = LyricBackup.shared.match(key: key, legacy: legacyKey, label: artist + " · " + title) {
+            if applyImported(entry.lines, unsynced: entry.unsynced, offset: entry.offset, key: key, revision: trackRevision) { return }
+        }
         do {
             let result = try await Lyrics.fetch(title: title, artist: artist)
             guard !Task.isCancelled, requestID == id, cacheKey == key else { return }
@@ -242,6 +245,21 @@ import UIKit
             defaults.set(artist + " · " + title, forKey: "label:" + cacheKey)
             LyricBackup.shared.autoSave(cacheKey)
         }
+    }
+    @discardableResult
+    func applyImported(_ imported: [LyricLine], unsynced: Bool, offset newOffset: Double, key: String, revision: UUID) -> Bool {
+        guard cacheKey == key, trackRevision == revision, !title.isEmpty, !imported.isEmpty else { return false }
+        searchTask?.cancel(); cancelTranslation(); requestID = UUID()
+        self.unsynced = unsynced; stamped = []; lines = imported; index = nil
+        loadingOffset = true; offset = newOffset; loadingOffset = false
+        UserDefaults.standard.set(offset, forKey: "offset:" + key)
+        save(); status = "가사 불러오기 완료 · \(lines.count)줄"
+        if autoTranslate { translate() }; publish(); return true
+    }
+    func applySaved(_ source: String) -> Bool {
+        let defaults = UserDefaults.standard
+        guard let data = defaults.data(forKey: source), let imported = try? JSONDecoder().decode([LyricLine].self, from: data) else { return false }
+        return applyImported(imported, unsynced: defaults.bool(forKey: "unsynced:" + source), offset: defaults.double(forKey: "offset:" + source), key: cacheKey, revision: trackRevision)
     }
     func importLRC(_ raw: String) { cancelTranslation(); requestID = UUID(); unsynced = false; stamped = []; lines = Lyrics.parse(raw); index = nil; save(); status = "\(lines.count)줄 저장"; if autoTranslate { translate() } }
     func beginActivity() async {

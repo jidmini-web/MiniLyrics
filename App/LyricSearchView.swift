@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 struct LyricSearchView: View {
     @EnvironmentObject private var m: Model
     @Environment(\.dismiss) private var dismiss
@@ -14,6 +15,10 @@ struct LyricSearchView: View {
     @State private var generation = UUID()
     @State private var key = ""
     @State private var revision = UUID()
+    @State private var picking = false
+    @State private var importedText = ""
+    @State private var importedName = ""
+    @State private var importConfirm = false
     var body: some View {
         NavigationStack {
             List {
@@ -24,6 +29,14 @@ struct LyricSearchView: View {
                     if !artist.isEmpty { Button("제목만 검색") { artist = ""; run() } }
                     if busy { ProgressView() }
                     if !message.isEmpty { Text(message).font(.caption) }
+                }
+                Section("내 가사 불러오기") {
+                    Button("LRC 파일 불러오기") { key = m.cacheKey; revision = m.trackRevision; picking = true }.disabled(m.title.isEmpty)
+                    Button("지정 폴더에서 현재 곡 찾기") {
+                        if let entry = LyricBackup.shared.match(key: m.cacheKey, legacy: m.legacyKey, label: m.artist + " · " + m.title), m.applyImported(entry.lines, unsynced: entry.unsynced, offset: entry.offset, key: m.cacheKey, revision: m.trackRevision) { dismiss() }
+                        else { message = "지정 폴더에서 일치하는 가사를 찾지 못했습니다." }
+                    }.disabled(m.title.isEmpty)
+                    NavigationLink("저장된 가사 선택") { SavedLyricsView().environmentObject(m) }
                 }
                 Section("외부 가사 검색 / 가져오기") {
                     Button("Google에서 가사 검색") { externalSearch("www.google.com", "/search", "q", "lyrics 歌詞 가사") }
@@ -48,6 +61,23 @@ struct LyricSearchView: View {
                     }
                 }
             }.navigationTitle("가사 검색").toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "lrc") ?? .data, .plainText], allowsMultipleSelection: false) { result in
+                do {
+                    guard let url = try result.get().first else { return }
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let data = try Data(contentsOf: url)
+                    guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16), !Lyrics.parse(text).isEmpty else { message = "유효한 싱크 가사가 없습니다. UTF-8 LRC 파일을 선택하세요."; return }
+                    importedText = text; importedName = url.lastPathComponent; importConfirm = true
+                } catch { message = "파일 불러오기 실패: \(error.localizedDescription)" }
+            }
+            .alert("현재 곡에 LRC 적용", isPresented: $importConfirm) {
+                Button("적용") {
+                    if m.applyImported(Lyrics.parse(importedText), unsynced: false, offset: Lyrics.fileOffset(importedText), key: key, revision: revision) { dismiss() }
+                    else { message = "재생 곡이 변경되었거나 가사가 비어 있습니다." }
+                }
+                Button("취소", role: .cancel) { }
+            } message: { Text(importedName + " → " + m.title + " · 기존 가사를 교체합니다.") }
             .sheet(item: $selected) { item in
                 NavigationStack {
                     ScrollView { VStack(alignment: .leading, spacing: 10) { Text(item.artistName).foregroundStyle(.secondary); Text(item.hasSync ? "싱크 가사" : "일반 가사 · 싱크 직접 제작 가능").font(.caption); ForEach(Array((item.hasSync ? item.timedLines : item.plainLines).enumerated()), id: \.offset) { row in Text(row.element.text).frame(maxWidth: .infinity, alignment: .leading) } }.padding() }
